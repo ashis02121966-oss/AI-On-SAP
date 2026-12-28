@@ -1,0 +1,4 @@
+import fs from 'node:fs';import {build} from 'esbuild';
+const mime={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.png':'image/png'};
+const assets={};for(const name of fs.readdirSync('public')){const ext=name.slice(name.lastIndexOf('.'));if(mime[ext])assets['/'+name]={type:mime[ext],body:fs.readFileSync('public/'+name).toString('base64')};}
+fs.writeFileSync('worker/assets.generated.js','export const assets='+JSON.stringify(assets));fs.rmSync('dist',{recursive:true,force:true});fs.mkdirSync('dist/server',{recursive:true});fs.mkdirSync('dist/.openai',{recursive:true});fs.copyFileSync('.openai/hosting.json','dist/.openai/hosting.json');await build({entryPoints:['worker/index.js'],bundle:true,format:'esm',platform:'browser',target:'es2022',outfile:'dist/server/index.js',minify:true});
