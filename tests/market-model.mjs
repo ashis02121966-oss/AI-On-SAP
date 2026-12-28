@@ -1,0 +1,6 @@
+import fs from 'node:fs';import assert from 'node:assert/strict';
+const {forecast,parseHistory}=await import('data:text/javascript;base64,'+fs.readFileSync('worker/market-forecast.js').toString('base64'));
+const rows=Array.from({length:240},(_,i)=>({date:new Date(Date.UTC(2006,10+i,1)).toISOString().slice(0,10),value:100}));
+const f=forecast(rows,30,new Date('2026-11-05'));assert.ok(Math.abs(f.base)<1e-10);assert.ok(Math.abs(f.p10-100)<1e-10);assert.ok(Math.abs(f.p90-100)<1e-10);assert.equal(f.metrics.coverage,1);assert.equal(f.model,'No-change baseline');assert.equal(f.targetDate,'2026-12-31');assert.equal(forecast(rows,30,new Date('2028-01-01')).available,false);
+const csv='date,value\n'+rows.map(x=>x.date+','+x.value).join('\n');assert.equal(parseHistory(csv,'copper',new Date('2026-11-05')).length,240);assert.throws(()=>parseHistory(csv.replace('2007-01-01,100\n',''),'copper',new Date('2026-11-05')));
+const Supply=(await import('../public/domain.js')).default;const s={material:'CU-02',destination:'chennai',horizon:30,commodity:10,fx:0,freight:0,marketEvidence:{},quantity:10,margin:20};const r=Supply.calculate(s);assert.equal(r.forecast,r.current);assert.equal(r.low,r.high);console.log('Forecast baseline, chronological horizon, freshness, gaps and sample-trend exclusion passed');
