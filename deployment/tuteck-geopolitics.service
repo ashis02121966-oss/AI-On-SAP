@@ -1,0 +1,14 @@
+[Unit]
+Description=TuTeck geopolitical source refresh
+After=network-online.target
+[Service]
+Type=oneshot
+User=tuteck
+WorkingDirectory=/opt/tuteck-supply-intelligence
+EnvironmentFile=/etc/tuteck/geopolitics.env
+Environment=NODE_USE_ENV_PROXY=1
+ExecStart=/usr/bin/node scripts/refresh-geopolitics.mjs
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
