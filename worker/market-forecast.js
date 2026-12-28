@@ -1,0 +1,31 @@
+// Actual public observations only. Commercial staging is deliberately excluded.
+export const series=[
+{id:'copper',name:'Copper benchmark',code:'PCOPPUSDM',unit:'USD / metric tonne',source:'IMF via FRED',url:'https://fred.stlouisfed.org/graph/fredgraph.csv?id=PCOPPUSDM'},
+{id:'aluminium',name:'Aluminium benchmark',code:'PALUMUSDM',unit:'USD / metric tonne',source:'IMF via FRED',url:'https://fred.stlouisfed.org/graph/fredgraph.csv?id=PALUMUSDM'},
+{id:'freight',name:'US deep sea freight PPI',code:'PCU483111483111',unit:'Index, Jun 1988 = 100',source:'US BLS via FRED · broad indicator, not a lane quotation',url:'https://fred.stlouisfed.org/graph/fredgraph.csv?id=PCU483111483111'},
+{id:'fx',name:'USD / INR reference',unit:'INR per USD',source:'European Central Bank',url:'https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist.xml'}];
+const month=d=>d.slice(0,7),mi=d=>Number(d.slice(0,4))*12+Number(d.slice(5,7))-1;
+export function parseHistory(text,id,now=new Date()){
+ const limit=now.toISOString().slice(0,7);let rows=[];
+ if(id==='fx'){for(const m of text.matchAll(/<Cube time=['"]([\d-]+)['"]>([\s\S]*?)<\/Cube>/g)){const usd=Number(m[2].match(/currency=['"]USD['"]\s+rate=['"]([\d.]+)/)?.[1]),inr=Number(m[2].match(/currency=['"]INR['"]\s+rate=['"]([\d.]+)/)?.[1]);if(usd>0&&inr>0)rows.push({date:m[1],value:inr/usd});}}
+ else rows=text.trim().split(/\r?\n/).slice(1).map(l=>{const [date,v]=l.split(',');return {date,value:Number(v)}});
+ const months=new Map();for(const r of rows.sort((a,b)=>a.date.localeCompare(b.date)))if(/^\d{4}-\d{2}-\d{2}$/.test(r.date)&&month(r.date)<limit&&r.value>0&&Number.isFinite(r.value))months.set(month(r.date),r);
+ rows=[...months.values()].sort((a,b)=>a.date.localeCompare(b.date));if(rows.length<120)throw Error('Insufficient actual history');for(let i=1;i<rows.length;i++)if(mi(rows[i].date)-mi(rows[i-1].date)!==1)throw Error('Monthly history contains gaps');return rows.slice(-240);
+}
+const quantile=(a,p)=>{const b=[...a].sort((x,y)=>x-y),i=(b.length-1)*p;return b[Math.floor(i)]+(b[Math.ceil(i)]-b[Math.floor(i)])*(i%1)};
+function predict(v,n,h,model){if(model==='No-change baseline')return Math.log(v[n-1]);const k=Math.min(24,n-1);return Math.log(v[n-1])+h*Math.log(v[n-1]/v[n-1-k])/k;}
+export function forecast(rows,days,now=new Date()){
+ const last=rows.at(-1),lag=mi(now.toISOString())-mi(last.date),requested=Math.max(1,Math.round(days/30)),h=lag+requested;
+ if(lag>4||lag<0||h>12)return {available:false,reason:'Source observation is too old for this horizon'};
+ const v=rows.map(r=>r.value),n=v.length,split=Math.floor(n*.6),calEnd=Math.floor(n*.8),models=['No-change baseline','24-month log drift'];
+ const errors=(model,start,end)=>{const a=[];for(let t=Math.max(36,start);t+h<end;t++)a.push(Math.log(v[t+h])-predict(v,t+1,h,model));return a};
+ const rmse=a=>Math.sqrt(a.reduce((s,x)=>s+x*x,0)/a.length);
+ const model=models.reduce((a,b)=>rmse(errors(a,36,split))<=rmse(errors(b,36,split))?a:b),cal=errors(model,split,calEnd),test=errors(model,calEnd,n);
+ if(cal.length<12||test.length<12)return {available:false,reason:'Insufficient calibration history'};
+ const lo=quantile(cal,.1),hi=quantile(cal,.9),mid=quantile(cal,.5),p=predict(v,n,h,model),pct=x=>(Math.exp(p+x)/last.value-1)*100;
+ const target=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()+requested+1,0)).toISOString().slice(0,10);
+ return {available:true,model,asOf:last.date,targetDate:target,requestedMonths:requested,effectiveMonths:h,last:last.value,base:pct(mid),adverse:pct(hi),favorable:pct(lo),p10:Math.exp(p+lo),p50:Math.exp(p+mid),p90:Math.exp(p+hi),threshold95:quantile(v.slice(h).map((x,i)=>Math.abs((x/v[i]-1)*100)),.95),metrics:{testCount:test.length,calibrationCount:cal.length,logRMSE:rmse(test),baselineLogRMSE:rmse(errors(models[0],calEnd,n)),coverage:test.filter(e=>e>=lo&&e<=hi).length/test.length},history:rows.slice(-36)};
+}
+export async function readMarket(sql,days){const cached=await sql`SELECT id,data,fetched_at,error FROM public_feed_cache WHERE id LIKE 'history-%'`;return {generatedAt:new Date().toISOString(),method:'Monthly statistical forecast; chronological model selection, separate residual calibration and holdout evaluation. Latest-vintage data; revisions and release-time leakage are not evaluated. P10/P90 are empirical marginal intervals, not joint scenario probabilities.',series:series.map(s=>{const c=cached.find(c=>c.id==='history-'+s.id);const stale=!c?.fetched_at||Date.now()-Date.parse(c.fetched_at)>7*86400000;return {...s,fetchedAt:c?.fetched_at,error:c?.error,stale,usingCachedHistory:!!c?.error&&!!c?.data?.rows&&!stale,...(c?.data?.rows&&!stale?forecast(c.data.rows,days):{available:false,reason:c?.error||'History needs refresh'})};})};}
+export async function refreshMarket(sql){const lock=await sql`INSERT INTO public_feed_refresh_lock(id,locked_until) VALUES ('market',now()+interval '90 seconds') ON CONFLICT(id) DO UPDATE SET locked_until=EXCLUDED.locked_until WHERE public_feed_refresh_lock.locked_until<now() RETURNING id`;if(!lock.length)return;
+ try{await Promise.all(series.map(async s=>{const cached=await sql`SELECT fetched_at,error FROM public_feed_cache WHERE id=${'history-'+s.id}`;if(cached[0]&&!cached[0].error&&Date.now()-Date.parse(cached[0].fetched_at)<86400000)return;try{const r=await fetch(s.url,{signal:AbortSignal.timeout(25000),headers:{'User-Agent':'TuTeck Supply Intelligence'}});if(!r.ok)throw Error('Source HTTP '+r.status);const t=await r.text();if(t.length>12000000)throw Error('History exceeds limit');const rows=parseHistory(t,s.id);await sql`INSERT INTO public_feed_cache(id,data,fetched_at,expires_at,last_attempt,error) VALUES (${'history-'+s.id},${JSON.stringify({rows,source:s.source,url:s.url})}::jsonb,now(),now()+interval '1 day',now(),NULL) ON CONFLICT(id) DO UPDATE SET data=EXCLUDED.data,fetched_at=now(),expires_at=EXCLUDED.expires_at,last_attempt=now(),error=NULL`;}catch{await sql`INSERT INTO public_feed_cache(id,error,last_attempt) VALUES (${'history-'+s.id},'Actual source unavailable or history invalid',now()) ON CONFLICT(id) DO UPDATE SET error=EXCLUDED.error,last_attempt=now()`;}}));}finally{await sql`UPDATE public_feed_refresh_lock SET locked_until=now() WHERE id='market'`;}}
