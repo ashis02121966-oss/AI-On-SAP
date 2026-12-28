@@ -1,1 +1,11 @@
-import http from 'node:http';import fs from 'node:fs';const worker=(await import('data:text/javascript;base64,'+fs.readFileSync('dist/server/index.js').toString('base64'))).default;http.createServer(async(req,res)=>{try{const origin='http://'+req.headers.host;const body=['GET','HEAD'].includes(req.method)?undefined:req;const request=new Request(origin+req.url,{method:req.method,headers:req.headers,body,duplex:body?'half':undefined});const out=await worker.fetch(request,{DATABASE_URL:process.env.DATABASE_URL});res.writeHead(out.status,Object.fromEntries(out.headers));res.end(Buffer.from(await out.arrayBuffer()));}catch{res.writeHead(500);res.end('Preview error');}}).listen(Number(process.argv[process.argv.indexOf('--port')+1])||Number(process.env.PORT)||3000,'0.0.0.0');
+import http from 'node:http';
+import postgres from 'postgres';
+import { databaseUrl } from './database-url.mjs';
+import fs from 'node:fs';
+const worker=(await import('data:text/javascript;base64,'+fs.readFileSync('dist/server/index.js').toString('base64'))).default;
+const db=postgres(databaseUrl(),{max:10,connect_timeout:5});
+const sql=(strings,...values)=>{const params=values.map((v,i)=>{if(typeof v==='string'&&strings[i+1]?.trimStart().startsWith('::jsonb')){try{return JSON.parse(v)}catch{}}return v});return db(strings,...params)};
+sql.query=text=>db.unsafe(text);
+sql.transaction=queries=>Promise.all(queries);
+const port=Number(process.argv[process.argv.indexOf('--port')+1])||Number(process.env.PORT)||3000;
+http.createServer(async(req,res)=>{try{const origin='http://'+req.headers.host;const body=['GET','HEAD'].includes(req.method)?undefined:req;const request=new Request(origin+req.url,{method:req.method,headers:req.headers,body,duplex:body?'half':undefined});const out=await worker.fetch(request,{SQL:sql});res.writeHead(out.status,Object.fromEntries(out.headers));res.end(Buffer.from(await out.arrayBuffer()));}catch{res.writeHead(500);res.end('Preview error');}}).listen(port,'0.0.0.0',()=>console.log('Local PostgreSQL preview listening at http://localhost:'+port));
