@@ -1,0 +1,22 @@
+{
+  "name": "supply-intelligence",
+  "version": "1.0.0",
+  "description": "SAP Fiori-inspired functional demonstration for procurement, destination landed costs, finished product quotes, Make-to-Order risks and warehouse comparison.",
+  "main": "index.js",
+  "directories": {
+    "test": "tests"
+  },
+  "scripts": {
+    "build": "node scripts/build-db-site.mjs",
+    "test": "node --check public/app.js && node tests/domain.test.cjs && node tests/roles.test.cjs && node tests/market-model.mjs && node tests/disruptions.cjs && node --check public/disruption-ui.js && node tests/delivery-scenarios.cjs && node tests/unified-scenario.cjs && node tests/sourcing-difference.cjs && node tests/suggestions.cjs && node --check public/scenario-drafts.js && node --check public/scenario-suggestions.js && node tests/delay-price.cjs && node tests/market-cache.mjs && node --check public/scenario-editor.js && node tests/scenario-editor.cjs && node tests/regional-data.cjs && node tests/date-display.cjs && node tests/geopolitics.cjs && node tests/geopolitics-backend.mjs && node --check public/scope-ui.js && node tests/analysis-scope.cjs && node tests/receiving-location.cjs && node tests/source-location.cjs && node --check public/overview-charts.js && node tests/overview-charts.cjs",
+    "dev": "node --env-file=.env.local scripts/preview.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "@neondatabase/serverless": "^1.2.0",
+    "esbuild": "^0.28.2"
+  }
+}
